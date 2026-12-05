@@ -438,7 +438,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1">Phone Number <span class="text-red-500">*</span></label>
-                        <input type="tel" id="chkPhone" required pattern="[0-9]{10}" title="Please enter a valid 10-digit mobile number" class="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:ring-2 focus:ring-pickle-600 outline-none text-sm" placeholder="10-digit mobile number">
+                        <input type="tel" id="chkPhone" required maxlength="10" inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)" pattern="[0-9]{10}" title="Please enter a valid 10-digit mobile number (digits only)" class="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:ring-2 focus:ring-pickle-600 outline-none text-sm" placeholder="10-digit mobile number">
                     </div>
                     <div>
                         <label class="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1">Delivery City <span class="text-red-500">*</span></label>
@@ -593,7 +593,16 @@
             <button onclick="closeAuthModal()" class="absolute top-4 right-4 text-neutral-400 hover:text-neutral-700"><i class="fa-solid fa-xmark text-xl"></i></button>
             <div id="authStep1">
                 <h3 class="font-serif text-2xl font-bold text-pickle-900 mb-1">Sign In / Sign Up</h3>
-                <p class="text-xs text-neutral-500 mb-5">Verify with a quick OTP to access your orders and faster checkout.</p>
+                <p class="text-xs text-neutral-500 mb-4">Sign in instantly with Google or verify via Email / Phone OTP.</p>
+                <button type="button" onclick="signInWithGoogle()" class="w-full flex items-center justify-center space-x-2.5 bg-white border border-neutral-300 hover:bg-neutral-50 text-neutral-800 font-semibold py-2.5 px-4 rounded-lg transition shadow-sm mb-4 text-sm">
+                    <i class="fa-brands fa-google text-red-500 text-base"></i>
+                    <span>Continue with Google</span>
+                </button>
+                <div class="relative flex py-1 items-center mb-3">
+                    <div class="flex-grow border-t border-neutral-200"></div>
+                    <span class="flex-shrink mx-3 text-[11px] uppercase text-neutral-400 font-semibold">Or use Email / Phone</span>
+                    <div class="flex-grow border-t border-neutral-200"></div>
+                </div>
                 <div class="space-y-4">
                     <div>
                         <label class="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1">Phone Number or Email <span class="text-red-500">*</span></label>
@@ -624,6 +633,21 @@
                     <button type="button" onclick="backToAuthStep1()" class="text-neutral-500 hover:text-neutral-800"><i class="fa-solid fa-arrow-left mr-1"></i> Change number</button>
                     <button type="button" id="resendOtpBtn" onclick="sendCustomerOtp()" class="text-pickle-700 font-semibold hover:underline disabled:text-neutral-400 disabled:no-underline">Resend OTP</button>
                 </div>
+            </div>
+
+            <div id="authMobilePinStep" class="hidden space-y-4">
+                <h3 id="mobilePinTitle" class="font-serif text-2xl font-bold text-pickle-900 mb-1">Mobile PIN</h3>
+                <p id="mobilePinSubtitle" class="text-xs text-neutral-500"></p>
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1">4-Digit PIN (Digits Only)</label>
+                    <input type="password" id="authMobilePinInput" maxlength="4" inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'').slice(0,4)" onkeydown="if(event.key==='Enter') verifyOrCreateMobilePin()" class="w-full px-4 py-2.5 rounded-lg border border-neutral-300 focus:ring-2 focus:ring-pickle-600 outline-none text-center tracking-[0.5em] text-lg font-bold" placeholder="••••">
+                </div>
+                <button id="mobilePinSubmitBtn" onclick="verifyOrCreateMobilePin()" class="w-full bg-pickle-700 hover:bg-pickle-800 text-white font-medium py-3 rounded-lg transition shadow">
+                    Continue
+                </button>
+                <button type="button" onclick="backToAuthStep1()" class="w-full text-xs text-neutral-500 hover:text-neutral-800 pt-1">
+                    <i class="fa-solid fa-arrow-left mr-1"></i> Change number / email
+                </button>
             </div>
 
             <div id="authAdminPinStep" class="hidden space-y-4">
@@ -1330,7 +1354,7 @@
                 }
 
                 const options = {
-                    "key": orderData.keyId || RAZORPAY_KEY,
+                    "key": orderData.keyId || window.__RZP_KEY_ID || RAZORPAY_KEY,
                     "amount": orderData.order.amount,
                     "currency": orderData.order.currency,
                     "order_id": orderData.order.id,
@@ -1393,6 +1417,11 @@
                 showToast("Please fill in all mandatory address and contact fields.", "error");
                 return;
             }
+            if (!/^\d{10}$/.test(phone)) {
+                showToast("Mobile number must be exactly 10 digits (numbers only).", "error");
+                document.getElementById('chkPhone').focus();
+                return;
+            }
 
             if (paymentMethod === 'razorpay') {
                 payWithRazorpay(grandTotal, name, phone);
@@ -1423,6 +1452,7 @@
                 date: nowStr,
                 customerName: name,
                 phone: phone,
+                email: (currentUser && currentUser.email) ? currentUser.email : (currentUser && /@/.test(currentUser.identifier) ? currentUser.identifier : ''),
                 city: city,
                 address: address,
                 pincode: pincode,
@@ -1531,10 +1561,42 @@
             }
         }
 
+        async function signInWithGoogle() {
+            if (!firebaseAuth) {
+                showToast("Firebase Auth is not initialized.", "error");
+                return;
+            }
+            if (window.location.protocol === 'file:') {
+                showToast("Google Sign-In requires http://localhost:3000 or HTTPS.", "error");
+                return;
+            }
+            try {
+                const provider = new firebase.auth.GoogleAuthProvider();
+                const result = await firebaseAuth.signInWithPopup(provider);
+                const user = result.user;
+                const identifier = user.email || user.phoneNumber || user.uid;
+                const displayName = user.displayName || identifier;
+
+                currentUser = {
+                    identifier: identifier,
+                    email: user.email || '',
+                    name: displayName,
+                    isAdmin: (user.email === ADMIN_EMAIL)
+                };
+                localStorage.setItem('rp_user', JSON.stringify(currentUser));
+                closeAuthModal();
+                updateAuthUI();
+                showToast(`Welcome, ${displayName}!`);
+            } catch (err) {
+                showToast(err.message || "Google Sign-In failed.", "error");
+            }
+        }
+
         function openAuthModal() {
             document.getElementById('authModal').classList.remove('hidden');
             document.getElementById('authStep1').classList.remove('hidden');
             document.getElementById('authOtpStep').classList.add('hidden');
+            document.getElementById('authMobilePinStep').classList.add('hidden');
             document.getElementById('authAdminPinStep').classList.add('hidden');
             document.getElementById('authInputId').value = "";
             document.getElementById('authInputName').value = "";
@@ -1547,6 +1609,7 @@
 
         function backToAuthStep1() {
             document.getElementById('authOtpStep').classList.add('hidden');
+            document.getElementById('authMobilePinStep').classList.add('hidden');
             document.getElementById('authStep1').classList.remove('hidden');
             if (otpResendTimer) clearInterval(otpResendTimer);
         }
@@ -1554,23 +1617,82 @@
         function proceedAuth() {
             const val = document.getElementById('authInputId').value.trim();
             const nameVal = document.getElementById('authInputName').value.trim();
-            if (!val) { showToast("Please enter your phone number or email.", "error"); return; }
-            pendingIdentifier = val;
-            pendingAuthName = nameVal;
+            if (!val) { showToast("Please enter your 10-digit mobile number or email.", "error"); return; }
 
             if (val === ADMIN_PHONE || val === ADMIN_EMAIL) {
+                pendingIdentifier = val;
+                pendingAuthName = nameVal;
                 document.getElementById('authStep1').classList.add('hidden');
                 document.getElementById('authAdminPinStep').classList.remove('hidden');
                 document.getElementById('authOwnerPin').focus();
                 return;
             }
 
+            const isEmailAttempt = val.includes('@');
+            if (isEmailAttempt) {
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+                    showToast("Please enter a valid email address.", "error");
+                    return;
+                }
+                pendingIdentifier = val;
+                pendingAuthName = nameVal;
+                document.getElementById('authStep1').classList.add('hidden');
+                document.getElementById('authOtpStep').classList.remove('hidden');
+                document.getElementById('otpTargetDisplay').innerText = val;
+                document.getElementById('authOtpInput').value = "";
+                sendCustomerOtp();
+                document.getElementById('authOtpInput').focus();
+                return;
+            }
+
+            // Strict 10-digit mobile number validation (only digits allowed)
+            if (!/^\d{10}$/.test(val)) {
+                showToast("Mobile number must be exactly 10 digits (digits 0-9 only).", "error");
+                document.getElementById('authInputId').focus();
+                return;
+            }
+
+            pendingIdentifier = val;
+            pendingAuthName = nameVal;
+            const users = JSON.parse(localStorage.getItem('rp_users') || '{}');
+            const existing = users[val];
+            const isRegistered = Boolean(existing && existing.pin);
+
             document.getElementById('authStep1').classList.add('hidden');
-            document.getElementById('authOtpStep').classList.remove('hidden');
-            document.getElementById('otpTargetDisplay').innerText = val;
-            document.getElementById('authOtpInput').value = "";
-            sendCustomerOtp();
-            document.getElementById('authOtpInput').focus();
+            document.getElementById('authMobilePinStep').classList.remove('hidden');
+            document.getElementById('authMobilePinInput').value = "";
+            document.getElementById('mobilePinTitle').innerText = isRegistered ? "Enter Mobile PIN" : "Create 4-Digit PIN";
+            document.getElementById('mobilePinSubtitle').innerText = isRegistered
+                ? `Welcome back! Enter your 4-digit PIN for ${val}.`
+                : `Set a 4-digit PIN for ${val} so you can sign in anytime without SMS OTP.`;
+            document.getElementById('mobilePinSubmitBtn').innerText = isRegistered ? "Verify & Sign In" : "Create Account & Sign In";
+            document.getElementById('authMobilePinInput').focus();
+        }
+
+        function verifyOrCreateMobilePin() {
+            const pin = document.getElementById('authMobilePinInput').value.trim();
+            if (!/^\d{4}$/.test(pin)) {
+                showToast("Please enter a valid 4-digit PIN (digits only).", "error");
+                return;
+            }
+            const users = JSON.parse(localStorage.getItem('rp_users') || '{}');
+            const existing = users[pendingIdentifier];
+            if (existing && existing.pin) {
+                if (existing.pin !== pin) {
+                    showToast("Incorrect 4-digit PIN. Please try again.", "error");
+                    return;
+                }
+            } else {
+                const finalName = pendingAuthName || (existing && existing.name) || pendingIdentifier;
+                users[pendingIdentifier] = {
+                    identifier: pendingIdentifier,
+                    name: finalName,
+                    pin: pin,
+                    verifiedAt: new Date().toISOString()
+                };
+                localStorage.setItem('rp_users', JSON.stringify(users));
+            }
+            completeCustomerLogin();
         }
 
         function startOtpCooldown(btn) {
@@ -1594,68 +1716,20 @@
             const users = JSON.parse(localStorage.getItem('rp_users') || '{}');
             const existing = users[pendingIdentifier];
             const finalName = pendingAuthName || (existing && existing.name) || pendingIdentifier;
-            users[pendingIdentifier] = { identifier: pendingIdentifier, name: finalName, verifiedAt: new Date().toISOString() };
+            users[pendingIdentifier] = { ...(existing || {}), identifier: pendingIdentifier, name: finalName, verifiedAt: new Date().toISOString() };
             localStorage.setItem('rp_users', JSON.stringify(users));
 
             currentUser = { identifier: pendingIdentifier, name: finalName, isAdmin: false };
             localStorage.setItem('rp_user', JSON.stringify(currentUser));
-            firebaseConfirmationResult = null;
             closeAuthModal();
             updateAuthUI();
-            showToast(`Welcome, ${finalName}! OTP verified.`);
+            showToast(`Welcome, ${finalName}!`);
         }
 
         async function sendCustomerOtp() {
             const btn = document.getElementById('resendOtpBtn');
             btn.disabled = true;
             btn.innerText = "Sending...";
-            const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pendingIdentifier);
-
-            if (!isEmail) {
-                if (!firebaseAuth) {
-                    showToast("Paste your FIREBASE_CONFIG in the HTML to enable free SMS OTP.", "error");
-                    btn.disabled = false;
-                    btn.innerText = "Resend OTP";
-                    return;
-                }
-                if (window.location.protocol === 'file:') {
-                    showToast("Phone OTP cannot run from file://. Open via http://localhost:3000 or HTTPS.", "error");
-                    btn.disabled = false;
-                    btn.innerText = "Resend OTP";
-                    return;
-                }
-                try {
-                    const digits = pendingIdentifier.replace(/\D/g, '');
-                    const e164 = digits.length === 10 ? `+91${digits}` : (pendingIdentifier.startsWith('+') ? pendingIdentifier : `+${digits}`);
-                    if (firebaseRecaptchaVerifier) {
-                        try { firebaseRecaptchaVerifier.clear(); } catch (e) {}
-                        firebaseRecaptchaVerifier = null;
-                    }
-                    const recaptchaHost = document.getElementById('recaptcha-container');
-                    recaptchaHost.innerHTML = '';
-                    const freshRecaptchaId = 'recaptcha-widget-' + Date.now();
-                    const freshDiv = document.createElement('div');
-                    freshDiv.id = freshRecaptchaId;
-                    recaptchaHost.appendChild(freshDiv);
-                    firebaseRecaptchaVerifier = new firebase.auth.RecaptchaVerifier(freshRecaptchaId, { size: 'invisible' });
-                    firebaseConfirmationResult = await firebaseAuth.signInWithPhoneNumber(e164, firebaseRecaptchaVerifier);
-                    showToast("SMS OTP sent to " + e164, "success");
-                    startOtpCooldown(btn);
-                } catch (err) {
-                    if (firebaseRecaptchaVerifier) {
-                        try { firebaseRecaptchaVerifier.clear(); } catch (e) {}
-                        firebaseRecaptchaVerifier = null;
-                    }
-                    const msg = err.code === 'auth/internal-error'
-                        ? "Firebase internal error: check Authorized Domains, Phone Auth enabled, and run over http://localhost or HTTPS."
-                        : (err.message || "Failed to send Firebase SMS OTP.");
-                    showToast(msg, "error");
-                    btn.disabled = false;
-                    btn.innerText = "Resend OTP";
-                }
-                return;
-            }
-
             try {
                 const res = await fetch('/api/send-otp', {
                     method: 'POST',
@@ -1684,22 +1758,6 @@
                 showToast("Please enter the 6-digit OTP.", "error");
                 return;
             }
-            const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pendingIdentifier);
-
-            if (!isEmail) {
-                if (!firebaseConfirmationResult) {
-                    showToast("Please request an SMS OTP first.", "error");
-                    return;
-                }
-                try {
-                    await firebaseConfirmationResult.confirm(entered);
-                    completeCustomerLogin();
-                } catch (err) {
-                    showToast("Invalid or expired SMS OTP.", "error");
-                }
-                return;
-            }
-
             try {
                 const res = await fetch('/api/verify-otp', {
                     method: 'POST',
@@ -1779,7 +1837,7 @@
             const container = document.getElementById('customerOrdersList');
             container.innerHTML = '';
 
-            const myOrders = orders.filter(o => o.phone === currentUser.identifier || o.customerName === currentUser.identifier);
+            const myOrders = orders.filter(o => o.phone === currentUser.identifier || o.email === currentUser.identifier || (currentUser.email && o.email === currentUser.email) || o.customerName === currentUser.identifier);
             if (myOrders.length === 0) {
                 container.innerHTML = `<p class="text-center text-neutral-500 py-8 text-sm">No orders found for <strong>${currentUser.identifier}</strong>.</p>`;
             } else {
@@ -2243,7 +2301,15 @@
             showToast("Pickle removed from catalog", "info");
         }
 
-        // Initialize
+        // Load public Razorpay Key ID from server .env
+        fetch('/api/config').then(r => r.json()).then(cfg => {
+            if (cfg && cfg.razorpayKeyId) {
+                // Keep live key synced from server .env
+                window.__RZP_KEY_ID = cfg.razorpayKeyId;
+            }
+        }).catch(() => {});
+
+                // Initialize
         cleanupExpiredRejectedOrders();
         applySavedQrImage();
         updateCartBadge();
